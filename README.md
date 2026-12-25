@@ -5,6 +5,13 @@
 
 Part of **The Jacket** (David Morales, 2026).
 
+**The family — one system, every piece on its own page:**
+
+- [The Jacket](https://github.com/figuredave/the-jacket-muse) — the whole system these pieces came from
+- [Grid Judge](https://github.com/figuredave/grid-judge) — see the exact thumbnail tile phones serve, pass or fail, before you post
+- [Never-Twice Bank](https://github.com/figuredave/never-twice-bank) — a content bank that refuses duplicates by record — nothing the same twice
+- [Proof Pack Builder](https://github.com/figuredave/proof-pack-builder) — packs the screenshot proof behind a claim, stamped with address and time
+
 ## The law it comes from
 
 Cold people join what they can relate to.
