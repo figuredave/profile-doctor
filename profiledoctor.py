@@ -41,8 +41,12 @@ def bio_reading(bio):
         return ("BIO", "FAIL", "bio is empty - a stranger learns nothing")
     words = URL_RE.sub("", bio).split()
     if len(words) < 3:
+        if URL_RE.search(bio):
+            return ("BIO", "FAIL",
+                    f"bio carries no plain words, only a link: \"{bio[:80]}\" - "
+                    "nothing says who this is")
         return ("BIO", "FAIL",
-                f"bio carries no plain words, only a link: \"{bio[:80]}\" - "
+                f"bio carries no plain words: \"{bio[:80]}\" - "
                 "nothing says who this is")
     return ("BIO", "PASS", f"{len(words)} plain words: \"{bio[:80]}\"")
 
@@ -60,6 +64,9 @@ def check_github(user):
         return readings, f"github user '{user}' could not be read (HTTP {e.code})"
     except Exception as e:
         return readings, f"github user '{user}' could not be read ({e})"
+    if not isinstance(profile, dict):
+        return readings, (f"github user '{user}' came back in a shape "
+                          "that is not a profile - treated as unread")
 
     avatar_url = profile.get("avatar_url")
     readings.append(("PICTURE", "PASS" if avatar_url else "FAIL",
@@ -82,7 +89,13 @@ def check_github(user):
     except Exception as e:
         readings.append(("PROOF", "NOT-RUN", f"repo list could not be read ({e})"))
         return readings, None
-    own = [repo for repo in repos if not repo.get("fork")]
+    if not isinstance(repos, list):
+        readings.append(("PROOF", "NOT-RUN",
+                         "the repo list came back in a shape that is "
+                         "not a list - it cannot be read"))
+        return readings, None
+    own = [repo for repo in repos
+           if isinstance(repo, dict) and not repo.get("fork")]
     if not own:
         readings.append(("PROOF", "FAIL",
                          f"{len(repos)} public repos, all forks or none - no work of their own showing"))
@@ -154,7 +167,8 @@ def check_facebook(pid):
     elif not posts:
         readings.append(("PROOF", "FAIL", "no posts readable - nothing showing"))
     else:
-        pictured = sum(1 for x in posts if x.get("media_type"))
+        pictured = sum(1 for x in posts
+                       if isinstance(x, dict) and x.get("media_type"))
         readings.append(("PROOF", "PASS" if pictured else "FAIL",
                          f"{pictured} of {len(posts)} latest posts carry a picture"))
     return readings, None
