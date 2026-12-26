@@ -28,7 +28,7 @@ Exit codes: 0 = every reading PASS, 1 = at least one FAIL, 2 = NOT-RUN.
 """
 import json, re, subprocess, sys, urllib.request, urllib.error
 
-UA = {"User-Agent": "profile-doctor (The Jacket)"}
+USER_AGENT = {"User-Agent": "profile-doctor (The Jacket)"}
 FBCLI = "/opt/hatch/bin/facebook-cli"
 URL_RE = re.compile(r"https?://[^\s)\"']+")
 
@@ -46,28 +46,29 @@ def bio_reading(bio):
                 "nothing says who this is")
     return ("BIO", "PASS", f"{len(words)} plain words: \"{bio[:80]}\"")
 
-def gh(path):
-    req = urllib.request.Request("https://api.github.com" + path, headers=UA)
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.load(r)
+def github_get(path):
+    req = urllib.request.Request("https://api.github.com" + path,
+                                 headers=USER_AGENT)
+    with urllib.request.urlopen(req, timeout=20) as response:
+        return json.load(response)
 
 def check_github(user):
     readings = []  # (name, verdict, evidence)
     try:
-        u = gh(f"/users/{user}")
+        profile = github_get(f"/users/{user}")
     except urllib.error.HTTPError as e:
         return readings, f"github user '{user}' could not be read (HTTP {e.code})"
     except Exception as e:
         return readings, f"github user '{user}' could not be read ({e})"
 
-    av = u.get("avatar_url")
-    readings.append(("PICTURE", "PASS" if av else "FAIL",
-                     f"avatar_url set: {av}" if av else "no avatar_url on the profile"))
+    avatar_url = profile.get("avatar_url")
+    readings.append(("PICTURE", "PASS" if avatar_url else "FAIL",
+                     f"avatar_url set: {avatar_url}" if avatar_url else "no avatar_url on the profile"))
 
-    bio = (u.get("bio") or "").strip()
+    bio = (profile.get("bio") or "").strip()
     readings.append(bio_reading(bio))
 
-    blog = (u.get("blog") or "").strip()
+    blog = (profile.get("blog") or "").strip()
     bio_urls = URL_RE.findall(bio)
     if blog:
         readings.append(("LINK", "PASS", f"website field: {blog}"))
@@ -77,49 +78,62 @@ def check_github(user):
         readings.append(("LINK", "FAIL", "no website field and no link in the bio"))
 
     try:
-        repos = gh(f"/users/{user}/repos?per_page=100")
+        repos = github_get(f"/users/{user}/repos?per_page=100")
     except Exception as e:
         readings.append(("PROOF", "NOT-RUN", f"repo list could not be read ({e})"))
         return readings, None
-    own = [r for r in repos if not r.get("fork")]
+    own = [repo for repo in repos if not repo.get("fork")]
     if not own:
         readings.append(("PROOF", "FAIL",
                          f"{len(repos)} public repos, all forks or none - no work of their own showing"))
         return readings, None
-    with_desc = sum(1 for r in own if (r.get("description") or "").strip())
+    with_desc = sum(1 for repo in own if (repo.get("description") or "").strip())
     with_readme = 0
-    for r in own[:10]:
+    for repo in own[:10]:
         try:
-            gh(f"/repos/{user}/{r['name']}/readme")
+            github_get(f"/repos/{user}/{repo['name']}/readme")
             with_readme += 1
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 pass  # unreadable either way; the count stays honest
         except Exception:
             pass
-    ev = (f"{len(own)} own public repo(s); {with_desc} with a description, "
-          f"{with_readme} with a README")
-    readings.append(("PROOF", "PASS" if (with_desc or with_readme) else "FAIL", ev))
+    evidence = (f"{len(own)} own public repo(s); {with_desc} with a description, "
+                f"{with_readme} with a README")
+    readings.append(("PROOF", "PASS" if (with_desc or with_readme) else "FAIL", evidence))
     return readings, None
 
 def fbcli(args):
-    r = subprocess.run([FBCLI] + args, capture_output=True, text=True, timeout=60)
-    return json.loads(r.stdout)
+    result = subprocess.run([FBCLI] + args, capture_output=True, text=True, timeout=60)
+    return json.loads(result.stdout)
+
+def fetch_posts(args, allow_items):
+    """One facebook-cli posts read: (posts, None) on success - the post
+    list, empty when the read returns none - or (None, the exception).
+    allow_items is for reads whose answer may ride under "items"."""
+    try:
+        result = fbcli(args)
+    except Exception as exc:
+        return None, exc
+    posts = result.get("posts")
+    if allow_items:
+        posts = posts or result.get("items")
+    return posts or [], None
 
 def check_facebook(pid):
     readings = []
     try:
-        p = fbcli(["profile", "info", "--profile-id", pid])
+        profile = fbcli(["profile", "info", "--profile-id", pid])
     except Exception as e:
         return readings, f"facebook profile '{pid}' could not be read ({e})"
-    if not p.get("id"):
+    if not profile.get("id"):
         return readings, f"facebook profile '{pid}' returned no identity - treated as unread"
 
-    pic = p.get("profile_picture_url")
-    readings.append(("PICTURE", "PASS" if pic else "FAIL",
-                     "profile_picture_url is set" if pic else "no profile_picture_url"))
+    picture_url = profile.get("profile_picture_url")
+    readings.append(("PICTURE", "PASS" if picture_url else "FAIL",
+                     "profile_picture_url is set" if picture_url else "no profile_picture_url"))
 
-    bio = (p.get("bio") or "").strip()
+    bio = (profile.get("bio") or "").strip()
     readings.append(bio_reading(bio))
 
     urls = URL_RE.findall(bio)
@@ -128,18 +142,13 @@ def check_facebook(pid):
     else:
         readings.append(("LINK", "FAIL", "no link in the bio a stranger can follow"))
 
-    posts, err = None, None
-    try:
-        t = fbcli(["timeline", "fetch", "--profile-id", pid, "--limit", "10"])
-        posts = t.get("posts") or []
-    except Exception as e:
-        err = e
+    posts, err = fetch_posts(
+        ["timeline", "fetch", "--profile-id", pid, "--limit", "10"],
+        allow_items=False)
     if posts is None:
-        try:
-            t = fbcli(["pages", "posts", "list", "--page-id", pid, "--limit", "5"])
-            posts = t.get("posts") or t.get("items") or []
-        except Exception as e:
-            err = e
+        posts, err = fetch_posts(
+            ["pages", "posts", "list", "--page-id", pid, "--limit", "5"],
+            allow_items=True)
     if posts is None:
         readings.append(("PROOF", "NOT-RUN", f"latest posts could not be read ({err})"))
     elif not posts:
