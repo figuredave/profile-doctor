@@ -1,5 +1,7 @@
 # PROFILE DOCTOR — the cold-eyes check for your front door
 
+*Technical name: Profile completeness & consistency audit.*
+
 ![Profile Doctor](profile-doctor.png)
 
 
